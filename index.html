@@ -1653,6 +1653,7 @@ let screen = 'title';
 // ---------- 畫布 ----------
 const cv = $('cv'), g = cv.getContext('2d');
 let DPR = 1, Z = 2, VW = 400, VH = 240;
+const CAM_L = 0.44, CAM_R = 0.54; // 糰子在畫面裡可以走動的範圍（左邊 44%～右邊 54%）
 const VIEW_ROWS = 12.4;
 function resize(){
  DPR = Math.min(window.devicePixelRatio || 1, 3);
@@ -1673,7 +1674,7 @@ const keys = {}, touch = {x: 0, y: 0, active: false, jump: false, duck: false};
 function startLevel(li){
  S = newGame(li, save.char < 0 ? 0 : save.char);
  save.last = li; store();
- cam.x = 0; cam.y = 0; paused = false; acc = 0; shownCard = false; lastHud = '';
+ cam.x = S.p.x + S.p.w / 2 - VW * CAM_L; cam.y = 0; paused = false; acc = 0; shownCard = false; lastHud = '';
  $('lvName').textContent = LEVELS[li].label + ' ' + LEVELS[li].name;
  hideCard(); show('play');
  toast(missionText(S.L.mission) + '<br><small>' + ic('medal') + ' 在 ' + fmtTime(S.L.par) + ' 內過關可以拿到計時獎章</small>', 3000);
@@ -1775,10 +1776,10 @@ function render(el){
  // 攝影機：角色在中間一段範圍內走動時畫面不動，走出去才慢慢跟（避免晃太快會暈）
  const pcx = p.x + p.w / 2;
  let tx = cam.x;
- if (pcx < cam.x + VW * 0.36) tx = pcx - VW * 0.36; else if (pcx > cam.x + VW * 0.5) tx = pcx - VW * 0.5;
- // 在樹洞小房間裡時只看小房間，平常只看到主要的關卡（看不到後面的房間）
- const inRoom = L.roomX >= 0 && p.x >= L.roomX * T, lo = inRoom ? L.roomX * T : 0, hi = inRoom ? W : L.mainW * T;
- tx = hi - lo <= VW ? lo + (hi - lo - VW) / 2 : Math.max(lo, Math.min(hi - VW, tx));
+ // 糰子一直在畫面中間附近（左右只差一點點），走到關卡最左、最右或樹洞房間的邊邊也一樣，不會被搖桿和按鈕擋住
+ if (pcx < cam.x + VW * CAM_L) tx = pcx - VW * CAM_L; else if (pcx > cam.x + VW * CAM_R) tx = pcx - VW * CAM_R;
+ const inRoom = L.roomX >= 0 && p.x >= L.roomX * T, lo = inRoom ? L.roomX * T : 0, hi = inRoom ? (L.roomX + ROOM_W + 2) * T : L.mainW * T;
+ tx = Math.max(lo - VW / 2, Math.min(hi - VW / 2, tx));
  if (Math.abs(tx - cam.x) > VW) cam.x = tx; else cam.x += (tx - cam.x) * Math.min(1, el * 10);
  cam.y = 0;
  const shake = S.shake > 0 ? Math.round(Math.sin(S.t * 80) * 3 * S.shake / .3) : 0;
@@ -1806,14 +1807,25 @@ function render(el){
  const lqY = Math.round(H - T * 2.4 - cy);
  if (lqY < VH){ g.fillStyle = LQ[0]; g.fillRect(0, lqY, VW, VH - lqY + 2); g.fillStyle = LQ[1]; for (let x = -((cx * 1 + S.t * 12) % 16); x < VW; x += 16){ g.fillRect(Math.round(x), lqY + (Math.floor(x / 16 + S.t * 2) % 2 ? 1 : 3), 8, 2); } }
  // 樹洞裡面：木頭的牆
- if (L.roomX >= 0 && (L.roomX + 1) * T - cx < VW){
+ if (inRoom){
   const rx = Math.round((L.roomX + 1) * T - cx), rw = ROOM_W * T;
   g.fillStyle = '#8a6142'; g.fillRect(rx, 0, rw, VH);
   g.fillStyle = '#7a5438'; for (let i = 0; i < rw; i += 18) g.fillRect(rx + i, 0, 2, VH);
   g.fillStyle = '#9a7050'; for (let i = 9; i < rw; i += 36) for (let j = 30; j < VH; j += 70) g.fillRect(rx + i, j + (i % 4) * 6, 6, 3);
  }
+ // 關卡外面（最左邊、最右邊）：照邊上那一排的地面接下去；在樹洞房間裡，房間外面都是牆
+ const rx0 = Math.round(lo / T), rx1 = Math.round(hi / T) - 1;
+ for (let x = Math.floor(cx / T); x <= Math.floor((cx + VW) / T); x++){
+  if (x >= rx0 && x <= rx1) continue;
+  const px = x * T - cx, src = x < rx0 ? rx0 : rx1;
+  for (let y = 0; y < L.h; y++){
+   const ch = inRoom ? 'W' : L.map[y][src];
+   if (ch === 'W') g.drawImage(tileImg(th, 'W', 0), px, y * T - cy);
+   else if (ch === 'G' || ch === 'D'){ const top = y > 0 && !isSolid(L.map[y - 1][src]); g.drawImage(tileImg(th, top ? 'G' : 'D', ((x % 3) + 3) % 3), px, y * T - cy); }
+  }
+ }
  // 格子
- const x0 = Math.max(0, Math.floor(cx / T)), x1 = Math.min(L.w - 1, Math.floor((cx + VW) / T));
+ const x0 = Math.max(rx0, Math.floor(cx / T)), x1 = Math.min(rx1, Math.floor((cx + VW) / T));
  const y0 = Math.max(0, Math.floor(cy / T)), y1 = Math.min(L.h - 1, Math.floor((cy + VH) / T));
  const bumpOf = {}; for (const b of S.bumps) bumpOf[b.tx + ',' + b.ty] = Math.sin(b.t / 0.2 * Math.PI) * 6;
  const faceDraws = [];
@@ -2079,7 +2091,7 @@ function retryFromCheck(){
  const li = S.levelIdx, check = S.check, flags = [];
  S.L.map.forEach((r, y) => r.forEach((ch, x) => { if (ch === 'k') flags.push([x, y]); }));
  startLevel(li);
- if (flags.length){ for (const [x, y] of flags) S.L.map[y][x] = 'k'; S.check = check; S.p = makePlayer(check.x, check.y); cam.x = Math.max(0, check.x - VW * .4); }
+ if (flags.length){ for (const [x, y] of flags) S.L.map[y][x] = 'k'; S.check = check; S.p = makePlayer(check.x, check.y); cam.x = S.p.x + S.p.w / 2 - VW * CAM_L; }
 }
 
 // ---------- 選角色 ----------
